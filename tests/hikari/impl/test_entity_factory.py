@@ -6332,6 +6332,40 @@ class TestEntityFactoryImpl:
     def container_payload(self, file_payload):
         return {"type": 17, "id": 5830957, "accent_color": 16757027, "spoiler": True, "components": [file_payload]}
 
+    @pytest.fixture
+    def menu_action_item_payload(self, custom_emoji_payload):
+        return {
+            "type": 26,
+            "id": 5839201,
+            "custom_id": "kick",
+            "label": "Kick",
+            "style": 2,
+            "description": "Removes the member.",
+            "emoji": custom_emoji_payload,
+            "disabled": True,
+        }
+
+    @pytest.fixture
+    def overflow_menu_payload(self, menu_action_item_payload):
+        return {
+            "type": 25,
+            "id": 7739201,
+            "groups": [{"label": "Additional Actions", "components": [menu_action_item_payload]}],
+        }
+
+    @pytest.fixture
+    def collapsible_item_payload(self, text_display_payload):
+        return {
+            "label": "New Content",
+            "description": "What was added.",
+            "expanded": True,
+            "components": [text_display_payload],
+        }
+
+    @pytest.fixture
+    def collapsible_payload(self, collapsible_item_payload):
+        return {"type": 24, "id": 6610284, "items": [collapsible_item_payload]}
+
     def test__deserialize_media(self, entity_factory_impl, media_payload):
         media = entity_factory_impl._deserialize_media(media_payload)
 
@@ -6447,6 +6481,14 @@ class TestEntityFactoryImpl:
 
         assert thumbnail.description is None
         assert thumbnail.is_spoiler is False
+        assert thumbnail.size is component_models.ThumbnailSize.LARGE_RESPONSIVE
+
+    def test__deserialize_thumbnail_component_with_size(self, entity_factory_impl, thumbnail_payload):
+        thumbnail_payload["size"] = 3
+
+        thumbnail = entity_factory_impl._deserialize_thumbnail_component(thumbnail_payload)
+
+        assert thumbnail.size is component_models.ThumbnailSize.MEDIUM
 
     def test__deserialize_text_display_component(self, entity_factory_impl, text_display_payload):
         text_display = entity_factory_impl._deserialize_text_display_component(text_display_payload)
@@ -6559,6 +6601,163 @@ class TestEntityFactoryImpl:
         container = entity_factory_impl._deserialize_container_component(container_payload)
 
         assert container.components == []
+
+    def test__deserialize_container_component_with_collapsible(
+        self, entity_factory_impl, container_payload, collapsible_payload
+    ):
+        container_payload["components"] = [collapsible_payload]
+
+        container = entity_factory_impl._deserialize_container_component(container_payload)
+
+        assert container.components == [entity_factory_impl._deserialize_collapsible_component(collapsible_payload)]
+
+    def test__deserialize_menu_action_item(self, entity_factory_impl, menu_action_item_payload, custom_emoji_payload):
+        item = entity_factory_impl._deserialize_menu_action_item(menu_action_item_payload)
+
+        assert isinstance(item, component_models.MenuActionItemComponent)
+        assert item.type is component_models.ComponentType.MENU_ACTION_ITEM
+        assert item.id == 5839201
+        assert item.style is component_models.MenuActionItemStyle.DANGER
+        assert item.label == "Kick"
+        assert item.description == "Removes the member."
+        assert item.emoji == entity_factory_impl.deserialize_emoji(custom_emoji_payload)
+        assert item.custom_id == "kick"
+        assert item.url is None
+        assert item.is_disabled is True
+
+    def test__deserialize_menu_action_item_with_unset_fields(self, entity_factory_impl):
+        item = entity_factory_impl._deserialize_menu_action_item(
+            {"type": 26, "id": 5839202, "label": "View History", "style": 3, "url": "https://example.com/history"}
+        )
+
+        assert item.style is component_models.MenuActionItemStyle.LINK
+        assert item.description is None
+        assert item.emoji is None
+        assert item.custom_id is None
+        assert item.url == "https://example.com/history"
+        assert item.is_disabled is False
+
+    def test__deserialize_overflow_menu_component(
+        self, entity_factory_impl, overflow_menu_payload, menu_action_item_payload
+    ):
+        overflow_menu = entity_factory_impl._deserialize_overflow_menu_component(overflow_menu_payload)
+
+        assert isinstance(overflow_menu, component_models.OverflowMenuComponent)
+        assert overflow_menu.type is component_models.ComponentType.OVERFLOW_MENU
+        assert overflow_menu.id == 7739201
+        assert len(overflow_menu.groups) == 1
+        group = overflow_menu.groups[0]
+        assert isinstance(group, component_models.OverflowMenuGroup)
+        assert group.label == "Additional Actions"
+        assert group.components == [entity_factory_impl._deserialize_menu_action_item(menu_action_item_payload)]
+
+    def test__deserialize_overflow_menu_component_with_unset_fields(self, entity_factory_impl, overflow_menu_payload):
+        del overflow_menu_payload["groups"][0]["label"]
+
+        overflow_menu = entity_factory_impl._deserialize_overflow_menu_component(overflow_menu_payload)
+
+        assert overflow_menu.groups[0].label is None
+
+    def test__deserialize_overflow_menu_component_with_unknown_component_type(
+        self, entity_factory_impl, overflow_menu_payload
+    ):
+        overflow_menu_payload["groups"][0]["components"] = [{"type": 9999}]
+
+        overflow_menu = entity_factory_impl._deserialize_overflow_menu_component(overflow_menu_payload)
+
+        assert overflow_menu.groups[0].components == []
+
+    def test__deserialize_action_row_component_with_overflow_menu(
+        self, entity_factory_impl, action_row_payload, button_payload, overflow_menu_payload
+    ):
+        action_row_payload["components"] = [button_payload, overflow_menu_payload]
+
+        action_row = entity_factory_impl._deserialize_action_row_component(action_row_payload)
+
+        assert action_row.components == [
+            entity_factory_impl._deserialize_button(button_payload),
+            entity_factory_impl._deserialize_overflow_menu_component(overflow_menu_payload),
+        ]
+
+    def test__deserialize_section_component_with_overflow_menu_accessory(
+        self, entity_factory_impl, section_payload, overflow_menu_payload
+    ):
+        section_payload["accessory"] = overflow_menu_payload
+
+        section = entity_factory_impl._deserialize_section_component(section_payload)
+
+        assert section.accessory == entity_factory_impl._deserialize_overflow_menu_component(overflow_menu_payload)
+
+    def test__deserialize_collapsible_component(self, entity_factory_impl, collapsible_payload, text_display_payload):
+        collapsible = entity_factory_impl._deserialize_collapsible_component(collapsible_payload)
+
+        assert isinstance(collapsible, component_models.CollapsibleComponent)
+        assert collapsible.type is component_models.ComponentType.COLLAPSIBLE
+        assert collapsible.id == 6610284
+        assert len(collapsible.items) == 1
+        item = collapsible.items[0]
+        assert isinstance(item, component_models.CollapsibleItem)
+        assert item.label == "New Content"
+        assert item.description == "What was added."
+        assert item.is_expanded is True
+        assert item.components == [entity_factory_impl._deserialize_text_display_component(text_display_payload)]
+
+    def test__deserialize_collapsible_component_with_unset_fields(
+        self, entity_factory_impl, collapsible_payload, collapsible_item_payload
+    ):
+        del collapsible_item_payload["description"]
+        del collapsible_item_payload["expanded"]
+
+        collapsible = entity_factory_impl._deserialize_collapsible_component(collapsible_payload)
+
+        assert collapsible.items[0].description is None
+        assert collapsible.items[0].is_expanded is False
+
+    def test__deserialize_collapsible_component_with_each_child_type(
+        self,
+        entity_factory_impl,
+        collapsible_payload,
+        collapsible_item_payload,
+        action_row_payload,
+        section_payload,
+        text_display_payload,
+        media_gallery_payload,
+        file_payload,
+        separator_payload,
+    ):
+        collapsible_item_payload["components"] = [
+            action_row_payload,
+            section_payload,
+            text_display_payload,
+            media_gallery_payload,
+            file_payload,
+            separator_payload,
+        ]
+
+        collapsible = entity_factory_impl._deserialize_collapsible_component(collapsible_payload)
+
+        assert collapsible.items[0].components == [
+            entity_factory_impl._deserialize_action_row_component(action_row_payload),
+            entity_factory_impl._deserialize_section_component(section_payload),
+            entity_factory_impl._deserialize_text_display_component(text_display_payload),
+            entity_factory_impl._deserialize_media_gallery_component(media_gallery_payload),
+            entity_factory_impl._deserialize_file_component(file_payload),
+            entity_factory_impl._deserialize_separator_component(separator_payload),
+        ]
+
+    def test__deserialize_collapsible_component_with_unknown_component_type(
+        self, entity_factory_impl, collapsible_payload, collapsible_item_payload
+    ):
+        collapsible_item_payload["components"] = [{"type": 9999}]
+
+        collapsible = entity_factory_impl._deserialize_collapsible_component(collapsible_payload)
+
+        assert collapsible.items[0].components == []
+
+    def test__deserialize_message_components_with_collapsible(self, entity_factory_impl, collapsible_payload):
+        message_components = entity_factory_impl._deserialize_top_level_components([collapsible_payload])
+
+        assert message_components == [entity_factory_impl._deserialize_collapsible_component(collapsible_payload)]
 
     def test__deserialize_message_components(
         self,
