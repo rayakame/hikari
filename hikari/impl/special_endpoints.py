@@ -37,6 +37,8 @@ __all__: typing.Sequence[str] = (
     "AutoModTimeoutActionBuilder",
     "AutocompleteChoiceBuilder",
     "ChannelSelectMenuBuilder",
+    "CollapsibleComponentBuilder",
+    "CollapsibleItemBuilder",
     "CommandBuilder",
     "ContainerComponentBuilder",
     "ContextMenuCommandBuilder",
@@ -46,11 +48,15 @@ __all__: typing.Sequence[str] = (
     "InteractionMessageBuilder",
     "InteractionModalBuilder",
     "InteractiveButtonBuilder",
+    "InteractiveMenuActionItemBuilder",
     "LinkButtonBuilder",
+    "LinkMenuActionItemBuilder",
     "MediaGalleryComponentBuilder",
     "MediaGalleryItemBuilder",
     "MessageActionRowBuilder",
     "ModalActionRowBuilder",
+    "OverflowMenuBuilder",
+    "OverflowMenuGroupBuilder",
     "PollAnswerBuilder",
     "PollBuilder",
     "PremiumButtonBuilder",
@@ -1379,7 +1385,7 @@ class InteractionMessageBuilder(special_endpoints.InteractionMessageBuilder):
                 components.append(component_payload)
                 attachments.extend(component_attachments)
 
-                if component.type in component_models.COMPONENT_V2_TYPES:
+                if _requires_components_v2(component):
                     if self._flags is undefined.UNDEFINED:
                         self._flags = 0
                     self._flags |= messages.MessageFlag.IS_COMPONENTS_V2
@@ -1736,6 +1742,16 @@ class ContextMenuCommandBuilder(CommandBuilder, special_endpoints.ContextMenuCom
         )
 
 
+def _requires_components_v2(component: special_endpoints.ComponentBuilder, /) -> bool:
+    if component.type in component_models.COMPONENT_V2_TYPES:
+        return True
+
+    # An action row is not a v2 component itself, but an overflow menu inside it is.
+    return isinstance(component, special_endpoints.MessageActionRowBuilder) and any(
+        child.type in component_models.COMPONENT_V2_TYPES for child in component.components
+    )
+
+
 def _build_emoji(
     emoji: snowflakes.Snowflakeish | emojis.Emoji | str | undefined.UndefinedType = undefined.UNDEFINED,
 ) -> tuple[undefined.UndefinedOr[str], undefined.UndefinedOr[str]]:
@@ -1926,6 +1942,270 @@ class InteractiveButtonBuilder(_ButtonBuilder, special_endpoints.InteractiveButt
         data["custom_id"] = self._custom_id
 
         return data, attachments
+
+
+@attrs_extensions.with_copy
+@attrs.define(kw_only=True, weakref_slot=False)
+class _MenuActionItemBuilder(special_endpoints.MenuActionItemBuilder, abc.ABC):
+    _id: undefined.UndefinedOr[int] = attrs.field(alias="id", default=undefined.UNDEFINED)
+    _label: str = attrs.field(alias="label")
+    _description: undefined.UndefinedOr[str] = attrs.field(alias="description", default=undefined.UNDEFINED)
+    _emoji: snowflakes.Snowflakeish | emojis.Emoji | str | undefined.UndefinedType = attrs.field(
+        alias="emoji", default=undefined.UNDEFINED
+    )
+    _emoji_id: undefined.UndefinedOr[str] = attrs.field(init=False, default=undefined.UNDEFINED)
+    _emoji_name: undefined.UndefinedOr[str] = attrs.field(init=False, default=undefined.UNDEFINED)
+    _is_disabled: bool = attrs.field(alias="is_disabled", default=False)
+
+    def __attrs_post_init__(self) -> None:
+        self._emoji_id, self._emoji_name = _build_emoji(self._emoji)
+
+    @property
+    @typing_extensions.override
+    def type(self) -> typing.Literal[component_models.ComponentType.MENU_ACTION_ITEM]:
+        return component_models.ComponentType.MENU_ACTION_ITEM
+
+    @property
+    @typing_extensions.override
+    def id(self) -> undefined.UndefinedOr[int]:
+        return self._id
+
+    @property
+    @typing_extensions.override
+    def label(self) -> str:
+        return self._label
+
+    @property
+    @typing_extensions.override
+    def description(self) -> undefined.UndefinedOr[str]:
+        return self._description
+
+    @property
+    @typing_extensions.override
+    def emoji(self) -> snowflakes.Snowflakeish | emojis.Emoji | str | undefined.UndefinedType:
+        return self._emoji
+
+    @property
+    @typing_extensions.override
+    def is_disabled(self) -> bool:
+        return self._is_disabled
+
+    @typing_extensions.override
+    def set_label(self, label: str, /) -> Self:
+        self._label = label
+        return self
+
+    @typing_extensions.override
+    def set_description(self, description: undefined.UndefinedOr[str], /) -> Self:
+        self._description = description
+        return self
+
+    @typing_extensions.override
+    def set_emoji(self, emoji: snowflakes.Snowflakeish | emojis.Emoji | str | undefined.UndefinedType, /) -> Self:
+        self._emoji_id, self._emoji_name = _build_emoji(emoji)
+        self._emoji = emoji
+        return self
+
+    @typing_extensions.override
+    def set_is_disabled(self, state: bool, /) -> Self:
+        self._is_disabled = state
+        return self
+
+    @typing_extensions.override
+    def build(
+        self,
+    ) -> tuple[typing.MutableMapping[str, typing.Any], typing.Sequence[files.Resource[files.AsyncReader]]]:
+        data = data_binding.JSONObjectBuilder()
+
+        data["type"] = component_models.ComponentType.MENU_ACTION_ITEM
+        data["style"] = self.style
+        data["label"] = self._label
+        data["disabled"] = self._is_disabled
+        data.put("id", self._id)
+        data.put("description", self._description)
+
+        if self._emoji_id is not undefined.UNDEFINED:
+            data["emoji"] = {"id": self._emoji_id}
+
+        elif self._emoji_name is not undefined.UNDEFINED:
+            data["emoji"] = {"name": self._emoji_name}
+
+        return data, []
+
+
+@attrs.define(kw_only=True, weakref_slot=False)
+class LinkMenuActionItemBuilder(_MenuActionItemBuilder, special_endpoints.LinkMenuActionItemBuilder):
+    """Builder class for link menu action items."""
+
+    _url: str = attrs.field(alias="url")
+
+    @property
+    @typing_extensions.override
+    def url(self) -> str:
+        return self._url
+
+    @property
+    @typing_extensions.override
+    def style(self) -> typing.Literal[component_models.MenuActionItemStyle.LINK]:
+        return component_models.MenuActionItemStyle.LINK
+
+    @typing_extensions.override
+    def build(
+        self,
+    ) -> tuple[typing.MutableMapping[str, typing.Any], typing.Sequence[files.Resource[files.AsyncReader]]]:
+        data, attachments = super().build()
+
+        data["url"] = self._url
+
+        return data, attachments
+
+
+@attrs.define(kw_only=True, weakref_slot=False)
+class InteractiveMenuActionItemBuilder(_MenuActionItemBuilder, special_endpoints.InteractiveMenuActionItemBuilder):
+    """Builder class for interactive menu action items."""
+
+    _style: int | component_models.MenuActionItemStyle = attrs.field(
+        alias="style", default=component_models.MenuActionItemStyle.DEFAULT
+    )
+    _custom_id: str = attrs.field(alias="custom_id")
+
+    @property
+    @typing_extensions.override
+    def style(self) -> int | component_models.MenuActionItemStyle:
+        return self._style
+
+    @property
+    @typing_extensions.override
+    def custom_id(self) -> str:
+        return self._custom_id
+
+    @typing_extensions.override
+    def set_custom_id(self, custom_id: str, /) -> Self:
+        self._custom_id = custom_id
+        return self
+
+    @typing_extensions.override
+    def build(
+        self,
+    ) -> tuple[typing.MutableMapping[str, typing.Any], typing.Sequence[files.Resource[files.AsyncReader]]]:
+        data, attachments = super().build()
+
+        data["custom_id"] = self._custom_id
+
+        return data, attachments
+
+
+@attrs_extensions.with_copy
+@attrs.define(kw_only=True, weakref_slot=False)
+class OverflowMenuGroupBuilder(special_endpoints.OverflowMenuGroupBuilder):
+    """Standard implementation of [`hikari.api.special_endpoints.OverflowMenuGroupBuilder`][]."""
+
+    _label: undefined.UndefinedOr[str] = attrs.field(alias="label", default=undefined.UNDEFINED)
+    _components: list[special_endpoints.MenuActionItemBuilder] = attrs.field(alias="components", factory=list)
+
+    @property
+    @typing_extensions.override
+    def label(self) -> undefined.UndefinedOr[str]:
+        return self._label
+
+    @property
+    @typing_extensions.override
+    def components(self) -> typing.Sequence[special_endpoints.MenuActionItemBuilder]:
+        return self._components.copy()
+
+    @typing_extensions.override
+    def add_component(self, component: special_endpoints.MenuActionItemBuilder, /) -> Self:
+        self._components.append(component)
+        return self
+
+    @typing_extensions.override
+    def add_interactive_item(
+        self,
+        custom_id: str,
+        label: str,
+        /,
+        *,
+        style: component_models.MenuActionItemStyle | int = component_models.MenuActionItemStyle.DEFAULT,
+        description: undefined.UndefinedOr[str] = undefined.UNDEFINED,
+        emoji: snowflakes.Snowflakeish | emojis.Emoji | str | undefined.UndefinedType = undefined.UNDEFINED,
+        is_disabled: bool = False,
+        id: undefined.UndefinedOr[int] = undefined.UNDEFINED,
+    ) -> Self:
+        return self.add_component(
+            InteractiveMenuActionItemBuilder(
+                id=id,
+                style=style,
+                custom_id=custom_id,
+                label=label,
+                description=description,
+                emoji=emoji,
+                is_disabled=is_disabled,
+            )
+        )
+
+    @typing_extensions.override
+    def add_link_item(
+        self,
+        url: str,
+        label: str,
+        /,
+        *,
+        description: undefined.UndefinedOr[str] = undefined.UNDEFINED,
+        emoji: snowflakes.Snowflakeish | emojis.Emoji | str | undefined.UndefinedType = undefined.UNDEFINED,
+        is_disabled: bool = False,
+        id: undefined.UndefinedOr[int] = undefined.UNDEFINED,
+    ) -> Self:
+        return self.add_component(
+            LinkMenuActionItemBuilder(
+                id=id, url=url, label=label, description=description, emoji=emoji, is_disabled=is_disabled
+            )
+        )
+
+    @typing_extensions.override
+    def build(self) -> typing.MutableMapping[str, typing.Any]:
+        data = data_binding.JSONObjectBuilder()
+        data.put("label", self._label)
+        data["components"] = [component.build()[0] for component in self._components]
+        return data
+
+
+@attrs.define(kw_only=True, weakref_slot=False)
+class OverflowMenuBuilder(special_endpoints.OverflowMenuBuilder):
+    """Standard implementation of [`hikari.api.special_endpoints.OverflowMenuBuilder`][]."""
+
+    _id: undefined.UndefinedOr[int] = attrs.field(alias="id", default=undefined.UNDEFINED)
+    _groups: list[special_endpoints.OverflowMenuGroupBuilder] = attrs.field(alias="groups", factory=list)
+
+    @property
+    @typing_extensions.override
+    def type(self) -> typing.Literal[component_models.ComponentType.OVERFLOW_MENU]:
+        return component_models.ComponentType.OVERFLOW_MENU
+
+    @property
+    @typing_extensions.override
+    def id(self) -> undefined.UndefinedOr[int]:
+        return self._id
+
+    @property
+    @typing_extensions.override
+    def groups(self) -> typing.Sequence[special_endpoints.OverflowMenuGroupBuilder]:
+        return self._groups.copy()
+
+    @typing_extensions.override
+    def add_group(self, group: special_endpoints.OverflowMenuGroupBuilder, /) -> Self:
+        self._groups.append(group)
+        return self
+
+    @typing_extensions.override
+    def build(
+        self,
+    ) -> tuple[typing.MutableMapping[str, typing.Any], typing.Sequence[files.Resource[files.AsyncReader]]]:
+        payload = data_binding.JSONObjectBuilder()
+        payload["type"] = self.type
+        payload.put("id", self._id)
+        payload["groups"] = [group.build() for group in self._groups]
+
+        return payload, []
 
 
 @attrs_extensions.with_copy
@@ -2397,6 +2677,10 @@ class MessageActionRowBuilder(special_endpoints.MessageActionRowBuilder):
         return self._components.copy()
 
     def _assert_can_add_type(self, type_: component_models.ComponentType | int, /) -> None:
+        # Discord lets overflow menus share a row with buttons, so they count as the same kind.
+        if type_ == component_models.ComponentType.OVERFLOW_MENU:
+            type_ = component_models.ComponentType.BUTTON
+
         if self._stored_type is not None and self._stored_type != type_:
             msg = f"{type_} component type cannot be added to a container which already holds {self._stored_type}"
             raise ValueError(msg)
@@ -2443,6 +2727,16 @@ class MessageActionRowBuilder(special_endpoints.MessageActionRowBuilder):
     @typing_extensions.override
     def add_premium_button(self, sku_id: int, /, *, id: undefined.UndefinedOr[int] = undefined.UNDEFINED) -> Self:
         return self.add_component(PremiumButtonBuilder(id=id, sku_id=sku_id))
+
+    @typing_extensions.override
+    def add_overflow_menu(
+        self,
+        groups: typing.Sequence[special_endpoints.OverflowMenuGroupBuilder],
+        /,
+        *,
+        id: undefined.UndefinedOr[int] = undefined.UNDEFINED,
+    ) -> Self:
+        return self.add_component(OverflowMenuBuilder(id=id, groups=list(groups)))
 
     @typing_extensions.override
     def add_select_menu(
@@ -2734,6 +3028,9 @@ class ThumbnailComponentBuilder(special_endpoints.ThumbnailComponentBuilder):
     _media: files.Resourceish = attrs.field(alias="media")
     _description: undefined.UndefinedOr[str] = attrs.field(alias="description", default=undefined.UNDEFINED)
     _spoiler: bool = attrs.field(alias="spoiler", default=False)
+    _size: undefined.UndefinedOr[component_models.ThumbnailSize | int] = attrs.field(
+        alias="size", default=undefined.UNDEFINED
+    )
 
     @property
     @typing_extensions.override
@@ -2760,6 +3057,11 @@ class ThumbnailComponentBuilder(special_endpoints.ThumbnailComponentBuilder):
     def is_spoiler(self) -> bool:
         return self._spoiler
 
+    @property
+    @typing_extensions.override
+    def size(self) -> undefined.UndefinedOr[component_models.ThumbnailSize | int]:
+        return self._size
+
     @typing_extensions.override
     def build(
         self,
@@ -2773,6 +3075,7 @@ class ThumbnailComponentBuilder(special_endpoints.ThumbnailComponentBuilder):
 
         payload.put("id", self._id)
         payload.put("description", self._description)
+        payload.put("size", self._size)
 
         return payload, (media_resource,)
 
@@ -3046,6 +3349,17 @@ class ContainerComponentBuilder(special_endpoints.ContainerComponentBuilder):
         return self
 
     @typing_extensions.override
+    def add_collapsible(
+        self,
+        items: typing.Sequence[special_endpoints.CollapsibleItemBuilder],
+        *,
+        id: undefined.UndefinedOr[int] = undefined.UNDEFINED,
+    ) -> Self:
+        component = CollapsibleComponentBuilder(id=id, items=list(items))
+        self.add_component(component)
+        return self
+
+    @typing_extensions.override
     def build(
         self,
     ) -> tuple[typing.MutableMapping[str, typing.Any], typing.Sequence[files.Resource[files.AsyncReader]]]:
@@ -3063,6 +3377,110 @@ class ContainerComponentBuilder(special_endpoints.ContainerComponentBuilder):
             attachments.extend(component_attachments)
 
         payload.put_array("components", components_payload)
+
+        return payload, attachments
+
+
+@attrs.define(kw_only=True, weakref_slot=False)
+class CollapsibleItemBuilder(special_endpoints.CollapsibleItemBuilder):
+    """Standard implementation of [`hikari.api.special_endpoints.CollapsibleItemBuilder`][]."""
+
+    _label: str = attrs.field(alias="label")
+    _description: undefined.UndefinedOr[str] = attrs.field(alias="description", default=undefined.UNDEFINED)
+    _expanded: bool = attrs.field(alias="expanded", default=False)
+    _components: list[special_endpoints.CollapsibleItemBuilderComponentsT] = attrs.field(
+        alias="components", factory=list
+    )
+
+    @property
+    @typing_extensions.override
+    def label(self) -> str:
+        return self._label
+
+    @property
+    @typing_extensions.override
+    def description(self) -> undefined.UndefinedOr[str]:
+        return self._description
+
+    @property
+    @typing_extensions.override
+    def is_expanded(self) -> bool:
+        return self._expanded
+
+    @property
+    @typing_extensions.override
+    def components(self) -> typing.Sequence[special_endpoints.CollapsibleItemBuilderComponentsT]:
+        return self._components.copy()
+
+    @typing_extensions.override
+    def add_component(self, component: special_endpoints.CollapsibleItemBuilderComponentsT, /) -> Self:
+        self._components.append(component)
+        return self
+
+    @typing_extensions.override
+    def build(
+        self,
+    ) -> tuple[typing.MutableMapping[str, typing.Any], typing.Sequence[files.Resource[files.AsyncReader]]]:
+        payload = data_binding.JSONObjectBuilder()
+        payload["label"] = self._label
+        payload["expanded"] = self._expanded
+        payload.put("description", self._description)
+
+        components_payload: list[typing.MutableMapping[str, typing.Any]] = []
+        attachments: list[files.Resource[files.AsyncReader]] = []
+        for component in self._components:
+            component_payload, component_attachments = component.build()
+            components_payload.append(component_payload)
+            attachments.extend(component_attachments)
+
+        payload["components"] = components_payload
+
+        return payload, attachments
+
+
+@attrs.define(kw_only=True, weakref_slot=False)
+class CollapsibleComponentBuilder(special_endpoints.CollapsibleComponentBuilder):
+    """Standard implementation of [`hikari.api.special_endpoints.CollapsibleComponentBuilder`][]."""
+
+    _id: undefined.UndefinedOr[int] = attrs.field(alias="id", default=undefined.UNDEFINED)
+    _items: list[special_endpoints.CollapsibleItemBuilder] = attrs.field(alias="items", factory=list)
+
+    @property
+    @typing_extensions.override
+    def type(self) -> typing.Literal[component_models.ComponentType.COLLAPSIBLE]:
+        return component_models.ComponentType.COLLAPSIBLE
+
+    @property
+    @typing_extensions.override
+    def id(self) -> undefined.UndefinedOr[int]:
+        return self._id
+
+    @property
+    @typing_extensions.override
+    def items(self) -> typing.Sequence[special_endpoints.CollapsibleItemBuilder]:
+        return self._items.copy()
+
+    @typing_extensions.override
+    def add_item(self, item: special_endpoints.CollapsibleItemBuilder, /) -> Self:
+        self._items.append(item)
+        return self
+
+    @typing_extensions.override
+    def build(
+        self,
+    ) -> tuple[typing.MutableMapping[str, typing.Any], typing.Sequence[files.Resource[files.AsyncReader]]]:
+        payload = data_binding.JSONObjectBuilder()
+        payload["type"] = self.type
+        payload.put("id", self._id)
+
+        items_payload: list[typing.MutableMapping[str, typing.Any]] = []
+        attachments: list[files.Resource[files.AsyncReader]] = []
+        for item in self._items:
+            item_payload, item_attachments = item.build()
+            items_payload.append(item_payload)
+            attachments.extend(item_attachments)
+
+        payload["items"] = items_payload
 
         return payload, attachments
 

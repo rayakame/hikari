@@ -1931,6 +1931,7 @@ class TestRESTClientImpl:
             components.ComponentType.FILE,
             components.ComponentType.SEPARATOR,
             components.ComponentType.CONTAINER,
+            components.ComponentType.COLLAPSIBLE,
         ),
     )
     def test__build_message_payload_with_singular_components_v2(self, rest_client, type):
@@ -1969,6 +1970,7 @@ class TestRESTClientImpl:
             components.ComponentType.FILE,
             components.ComponentType.SEPARATOR,
             components.ComponentType.CONTAINER,
+            components.ComponentType.COLLAPSIBLE,
         ),
     )
     def test__build_message_payload_with_multiple_components_v2(self, rest_client, type):
@@ -1985,6 +1987,33 @@ class TestRESTClientImpl:
         payload, _ = rest_client._build_message_payload(components=[component_1, component_2])
 
         assert payload.get("flags") is message_models.MessageFlag.IS_COMPONENTS_V2
+
+    def test__build_message_payload_with_singular_action_row_holding_overflow_menu(self, rest_client):
+        row = special_endpoints.MessageActionRowBuilder()
+        row.add_interactive_button(components.ButtonStyle.PRIMARY, "mute")
+        row.add_overflow_menu([special_endpoints.OverflowMenuGroupBuilder().add_interactive_item("kick", "Kick")])
+
+        payload, _ = rest_client._build_message_payload(component=row)
+
+        assert payload.get("flags") is message_models.MessageFlag.IS_COMPONENTS_V2
+
+    def test__build_message_payload_with_multiple_action_rows_holding_overflow_menu(self, rest_client):
+        button_row = special_endpoints.MessageActionRowBuilder()
+        button_row.add_interactive_button(components.ButtonStyle.PRIMARY, "mute")
+        menu_row = special_endpoints.MessageActionRowBuilder()
+        menu_row.add_overflow_menu([special_endpoints.OverflowMenuGroupBuilder().add_interactive_item("kick", "Kick")])
+
+        payload, _ = rest_client._build_message_payload(components=[button_row, menu_row])
+
+        assert payload.get("flags") is message_models.MessageFlag.IS_COMPONENTS_V2
+
+    def test__build_message_payload_with_action_row_holding_only_buttons(self, rest_client):
+        row = special_endpoints.MessageActionRowBuilder()
+        row.add_interactive_button(components.ButtonStyle.PRIMARY, "mute")
+
+        payload, _ = rest_client._build_message_payload(components=[row])
+
+        assert payload.get("flags") is None
 
     def test__build_message_payload_with_components_v2_and_flags(self, rest_client):
         component_1 = mock.Mock(type=components.ComponentType.ACTION_ROW, build=mock.Mock(return_value=({}, ())))

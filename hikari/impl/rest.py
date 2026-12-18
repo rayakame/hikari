@@ -465,6 +465,16 @@ def _stringify_http_message(headers: data_binding.Headers, body: bytes | None) -
     return string
 
 
+def _requires_components_v2(component: special_endpoints.ComponentBuilder, /) -> bool:
+    if component.type in components_.COMPONENT_V2_TYPES:
+        return True
+
+    # An action row is not a v2 component itself, but an overflow menu inside it is.
+    return isinstance(component, special_endpoints.MessageActionRowBuilder) and any(
+        child.type in components_.COMPONENT_V2_TYPES for child in component.components
+    )
+
+
 def _serialize_color_gradient(gradient: colors.ColorGradient, /) -> data_binding.JSONObject:
     return {
         "primary_color": int(gradient.primary_color),
@@ -1540,7 +1550,7 @@ class RESTClientImpl(rest_api.RESTClient):
                 serialized_components = [component_payload]
                 resources.extend(component_attachments)
 
-                if component.type in components_.COMPONENT_V2_TYPES:
+                if _requires_components_v2(component):
                     if flags is undefined.UNDEFINED:
                         flags = 0
                     flags |= messages_.MessageFlag.IS_COMPONENTS_V2
@@ -1555,7 +1565,7 @@ class RESTClientImpl(rest_api.RESTClient):
                     serialized_components.append(component_payload)
                     resources.extend(component_attachments)
 
-                    if comp.type in components_.COMPONENT_V2_TYPES:
+                    if _requires_components_v2(comp):
                         if flags is undefined.UNDEFINED:
                             flags = 0
                         flags |= messages_.MessageFlag.IS_COMPONENTS_V2
